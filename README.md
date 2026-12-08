@@ -16,6 +16,8 @@ Skript nevyrábí nový fyzikální model. Bere předpovědi zhruba osmnácti ex
 | `out/predpoved.md` | aktuální předpověď pro obě místa |
 | `out/predpoved.json` | totéž strojově |
 | `data/stanice/<místo>/RRRR-MM.csv` | hodinová data vlastních stanic stažená z Weather Underground |
+| `out/overeni.md` | průběžné ověření vydaných předpovědí teploty proti vlastním stanicím (7 a 30 dní), bez opravy a po opravě |
+| `data/archiv/<místo>/RRRR-MM.csv` | archiv vydaných předpovědí teploty a oblačnosti (každý běh, do 120 h dopředu); zpětně doplněno z historie repozitáře od 17. 11. 2026 |
 | `data/pwl_<místo>.csv` | jednorázový export z ProWeatherLive převedený na hodiny (nepovinné) |
 
 ## Spuštění
@@ -48,6 +50,12 @@ Pravidelné spouštění je v souboru workflow připravené, ale zakomentované.
 - Kontrola dat (při každém běhu): vyřadí se úseky, kdy čidlo neposílalo data, kdy stál anemometr (24 hodin skoro samé nuly, nebo nula při větru na stanici ČHMÚ) a měsíce, kdy srážkoměr naměřil méně než pětinu toho co ČHMÚ.
 - Vítr a nárazy se vždy kalibrují podle stanice ČHMÚ (volné prostranství, 10 m nad zemí). Vlastní stanice jsou v závětří a slouží jen k porovnání: `verifikace.md` ukazuje, kolik stanice ukáže při jakém větru na ČHMÚ.
 - Teplota: u obou míst `verify` porovná kalibraci podle vlastní stanice s kalibrací převzatou ze stanice ČHMÚ a rozhodne (`out/skill.json`, `targets.<místo>.transfer.T.use`): `all` = podle vlastní stanice, `night` = jen v noci (čidlo se na slunci přehřívá), `none` = stanice kalibraci nezlepší. Data starší než 14 dní se nepoužijí. Vypnout to jde nastavením `"own": ()` u místa v `SITES`.
+
+## Oprava teploty podle oblačnosti
+
+Vyhodnocení vydaných předpovědí (17. 11. – 8. 12. 2026) ukázalo, že při zataženo teplota sedí, ale při jasné obloze vychází o 2 až 3 °C tepleji, než stanice naměří (vyzařování a inverze v kotlině, sníh). Kalibrace jednotlivých modelů průměruje odchylku za 60 dní a tuhle závislost nezachytí.
+
+Každý běh proto z archivu vydaných předpovědí za posledních 30 dní spočítá, o kolik se předpověď mýlí v závislosti na předpovídané oblačnosti (přímka: chyba = a + b × podíl jasné oblohy), a teplotu do 72 hodin dopředu o 80 % této chyby opraví (nejvýš o 3 °C). Při méně než 150 ověřených hodinách se neopravuje. Odhad se přepočítává každý běh, takže se přizpůsobí sezóně.
 
 ## Co chybí
 
