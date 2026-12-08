@@ -1402,6 +1402,132 @@ def agreement(spread, scale):
     return "nízká"
 
 
+# --------------------------------------------------------------------------
+# Archiv vydaných předpovědí a oprava podle oblačnosti
+# --------------------------------------------------------------------------
+#
+# Zpětné porovnání vydaných předpovědí s vlastními stanicemi (17. 11. – 8. 12. 2026) ukázalo, že
+# chyba teploty závisí na počasí: při zataženo směs sedí (odchylka kolem 0 °C), při jasné obloze je
+# o 2 až 3 °C tepleji, než se naměří (vyzařování, inverze v kotlině, sníh). Kalibrace jednotlivých
+# modelů průměruje odchylku za 60 dní, takže tuhle závislost neumí. Druhý krok proto bere vlastní
+# archiv vydaných předpovědí, spočítá z posledních 30 dní lineární závislost chyby na předpovídané
+# oblačnosti a předpověď o ni opraví. Odhad se každý běh přepočítá, takže se sám přizpůsobí sezóně.
+
+ARCHIVE_DIR = os.path.join("data", "archiv")
+ARCHIVE_MAX_LEAD = 120         # hodin dopředu, které se archivují a berou do odhadu opravy
+REGIME_MAX_LEAD = 72           # hodin dopředu, které se opravují (dál zpětný test zlepšení neukázal)
+REGIME_WINDOW = 30             # dní archivu pro odhad opravy
+REGIME_MINN = 150              # nejméně párů předpověď–měření, jinak se neopravuje
+REGIME_SHRINK = 0.8            # opravu bereme jen z 80 %
+REGIME_CAP = 3.0               # oprava nejvýš ±3 °C
+
+
+def archive_load(key, since=None):
+    paths = sorted(glob.glob(os.path.join(ARCHIVE_DIR, key, "*.csv")))
+    frames = []
+    for p in paths:
+        try:
+            frames.append(pd.read_csv(p, parse_dates=["issued", "t"]))
+        except Exception as e:
+            log("  archiv %s: nejde načíst (%s)" % (p, e))
+    if not frames:
+        return pd.DataFrame(columns=["issued", "t", "T0", "T", "C"])
+    a = pd.concat(frames, ignore_index=True)
+    if since is not None:
+        a = a[a["issued"] >= since]
+    return a.drop_duplicates(["issued", "t"], keep="last")
+
+
+def archive_append(key, now, T0, T, C):
+    """Uloží hodinovou předpověď teploty (T0 = před opravou podle oblačnosti, T = vydaná) a oblačnost."""
+    lead = (T0.index - now) / pd.Timedelta(hours=1)
+    sel = (lead > 0) & (lead <= ARCHIVE_MAX_LEAD)
+    df = pd.DataFrame({"issued": now.floor("min"), "t": T0.index[sel], "T0": T0[sel].round(2).to_numpy(),
+                       "T": T.reindex(T0.index)[sel].round(2).to_numpy(), "C": C.reindex(T0.index)[sel].round(0).to_numpy()})
+    df = df.dropna(subset=["T0"])
+    if not len(df):
+        return
+    os.makedirs(os.path.join(ARCHIVE_DIR, key), exist_ok=True)
+    path = os.path.join(ARCHIVE_DIR, key, "%s.csv" % now.strftime("%Y-%m"))
+    new = not os.path.exists(path)
+    df.to_csv(path, mode="a", header=new, index=False, date_format="%Y-%m-%d %H:%M", float_format="%.2f")
+
+
+def own_obs_T(key):
+    """Teplota z vlastní stanice po kontrole dat (hodinové hodnoty v celou hodinu, UTC)."""
+    st = station_load(key)
+    if SITES[key].get("wu_from"):
+        st = st[st.index >= pd.Timestamp(SITES[key]["wu_from"])]
+    if not len(st):
+        return pd.Series(dtype=float)
+    st, _ = station_qc(st)
+    return st["T"].dropna() if st is not None and "T" in st else pd.Series(dtype=float)
+
+
+def regime_fit(arch, obsT, now, window=REGIME_WINDOW):
+    """Odhad chyby = a + b * (1 - oblačnost/100) z archivu za posledních `window` dní (jen ověřené hodiny)."""
+    if arch is None or not len(arch) or obsT is None or not len(obsT):
+        return None
+    a = arch[(arch["t"] <= now) & (arch["t"] > now - pd.Timedelta(days=window))].copy()
+    lead = (a["t"] - a["issued"]) / pd.Timedelta(hours=1)
+    a = a[(lead > 0) & (lead <= ARCHIVE_MAX_LEAD)]
+    a["o"] = obsT.reindex(a["t"]).to_numpy()
+    a = a.dropna(subset=["T0", "o"])
+    if len(a) < REGIME_MINN:
+        return {"n": int(len(a))}
+    clr = 1.0 - a["C"].fillna(100).clip(0, 100).to_numpy() / 100.0
+    X = np.c_[np.ones(len(a)), clr]
+    b = np.linalg.lstsq(X, (a["T0"] - a["o"]).to_numpy(), rcond=None)[0]
+    return {"n": int(len(a)), "a": float(b[0]), "b": float(b[1]),
+            "bias_zatazeno": float(b[0]), "bias_jasno": float(b[0] + b[1])}
+
+
+def regime_correction(fit, T, C, now):
+    """Oprava (odečítá se od teploty) pro hodiny do REGIME_MAX_LEAD; jinak nula."""
+    corr = pd.Series(0.0, index=T.index)
+    if not fit or "a" not in fit:
+        return corr
+    lead = ((T.index - now) / pd.Timedelta(hours=1)).to_numpy()
+    clr = 1.0 - C.reindex(T.index).fillna(100).clip(0, 100).to_numpy() / 100.0
+    c = np.clip(REGIME_SHRINK * (fit["a"] + fit["b"] * clr), -REGIME_CAP, REGIME_CAP)
+    c[(lead <= 0) | (lead > REGIME_MAX_LEAD)] = 0.0
+    corr[:] = c
+    return corr
+
+
+def live_verification(outdir, now):
+    """out/overeni.md: jak se vydané předpovědi trefily proti vlastním stanicím (posledních 7 a 30 dní)."""
+    buckets = [(0, 24, "do 24 h"), (24, 48, "24–48 h"), (48, 72, "48–72 h"), (72, 120, "72–120 h")]
+    md = ["# Ověření vydaných předpovědí teploty proti vlastním stanicím", "",
+          "Aktualizováno %s UTC. Chyba = průměrná absolutní odchylka (°C), odchylka = průměr (předpověď − měření). "
+          "„Bez opravy“ je směs modelů před opravou podle oblačnosti, „vydaná“ je to, co šlo na stránku a do Telegramu." % now.strftime("%Y-%m-%d %H:%M"), ""]
+    for key, site in SITES.items():
+        arch = archive_load(key, since=now - pd.Timedelta(days=40))
+        obsT = own_obs_T(key)
+        if not len(arch) or not len(obsT):
+            continue
+        arch = arch.copy()
+        arch["o"] = obsT.reindex(arch["t"]).to_numpy()
+        arch["lead"] = (arch["t"] - arch["issued"]) / pd.Timedelta(hours=1)
+        arch = arch.dropna(subset=["o", "T0"])
+        md += ["## %s" % site["name"], ""]
+        rows = []
+        for days in (7, 30):
+            x = arch[arch["t"] > now - pd.Timedelta(days=days)]
+            for lo, hi, name in buckets:
+                y = x[(x["lead"] > lo) & (x["lead"] <= hi)]
+                if len(y) < 24:
+                    continue
+                rows.append(["%d dní" % days, name, cz((y["T0"] - y["o"]).abs().mean(), 2), cz((y["T"] - y["o"]).abs().mean(), 2),
+                             cz((y["T0"] - y["o"]).mean(), 2), cz((y["T"] - y["o"]).mean(), 2), str(len(y))])
+        md.append(md_table(["Období", "Předstih", "Chyba bez opravy", "Chyba vydaná", "Odchylka bez opravy", "Odchylka vydaná", "Párů"], rows)
+                  if rows else "Zatím málo dat.")
+        md.append("")
+    os.makedirs(outdir, exist_ok=True)
+    with open(os.path.join(outdir, "overeni.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(md) + "\n")
+
+
 def run_forecast(outdir):
     now = pd.Timestamp(dt.datetime.now(dt.timezone.utc).replace(tzinfo=None))
     today = now.date()
@@ -1537,6 +1663,21 @@ def run_forecast(outdir):
                     W.loc[sel, m] = W2[m].reindex(C.index)[sel]
             cal["T"] = (C, W)
         Tm, Ts, Tn = wmean_std(*cal["T"])
+        # oprava podle předpovídané oblačnosti z archivu vydaných předpovědí (viz regime_fit)
+        cloud_med = pd.DataFrame({m: per[m]["cloud_cover"] for m in per if m in BLEND and "cloud_cover" in per[m]}).median(axis=1)
+        T0 = Tm.copy()
+        rfit = None
+        try:
+            rfit = regime_fit(archive_load(key, since=now - pd.Timedelta(days=REGIME_WINDOW + 6)), own_obs_T(key), now)
+            Tm = Tm - regime_correction(rfit, Tm, cloud_med, now)
+        except Exception as e:      # oprava je doplněk, předpověď musí vyjít i bez ní
+            log("  oprava podle oblačnosti se nepovedla: %s" % e)
+            Tm, rfit = T0.copy(), None
+        if rfit and "a" in rfit:
+            log("  oprava podle oblačnosti (%d párů): odchylka při zataženo %+.1f °C, při jasnu %+.1f °C (opravuje se 80 %%)"
+                % (rfit["n"], rfit["bias_zatazeno"], rfit["bias_jasno"]))
+        else:
+            log("  oprava podle oblačnosti: málo dat v archivu (%s párů), neopravuji" % (rfit or {}).get("n", 0))
         Wm, Ws, _ = wmean_std(*cal["W"])
         Gm, Gs, _ = wmean_std(*cal["G"])
         blend_models = [m for m in per if m in BLEND]
@@ -1622,6 +1763,12 @@ def run_forecast(outdir):
                             "Shoda modelů", "Modelů"], rows))
         md.append("")
         md.append("Kalibrace: %s." % src)
+        if rfit and "a" in rfit:
+            md.append("")
+            md.append("Oprava podle oblačnosti (posledních %d dní vydaných předpovědí proti vlastní stanici, %d hodin): "
+                      "teplota se posouvá při zataženo o %s °C, při jasnu o %s °C (do 3 dnů dopředu)."
+                      % (REGIME_WINDOW, rfit["n"], cz(-REGIME_SHRINK * rfit["bias_zatazeno"], 1),
+                         cz(max(-REGIME_CAP, -REGIME_SHRINK * rfit["bias_jasno"]), 1)))
         md.append("")
         # hodinové řady pro grafy (7 dní)
         series = []
@@ -1660,7 +1807,12 @@ def run_forecast(outdir):
             series = []
         result["sites"][key] = {"name": site["name"], "blocks_3h": hourly_json, "daily": daily_json, "hourly": series,
                                 "station_last": station_last.get(key),
-                                "models": sorted(per.keys()), "calibration_source": src}
+                                "models": sorted(per.keys()), "calibration_source": src,
+                                "cloud_correction": rfit}
+        try:
+            archive_append(key, now, T0, Tm, cloud_med)
+        except Exception as e:
+            log("  archiv předpovědí se nepodařilo uložit: %s" % e)
 
     result["errors"] = STATE["errors"]
     result["calibration"] = {"%s+%d" % k: v for k, v in calib0.items()}
@@ -1675,6 +1827,10 @@ def run_forecast(outdir):
                   + "; ".join(sorted(set(e.split(" (")[0].split(":")[0] for e in calib_errors))) + ".")
         md.append("")
     md.append("Zdroje: předpovědi Open-Meteo.com (CC BY 4.0), měření ČHMÚ (opendata.chmi.cz).")
+    try:
+        live_verification(outdir, now)
+    except Exception as e:
+        log("ověření vydaných předpovědí se nepovedlo: %s" % e)
     text = "\n".join(md) + "\n"
     os.makedirs(outdir, exist_ok=True)
     with open(os.path.join(outdir, "predpoved.md"), "w", encoding="utf-8") as f:
