@@ -1,30 +1,30 @@
 # Ověření vydaných předpovědí teploty proti vlastním stanicím
 
-Aktualizováno 2026-12-26 21:16 UTC. Chyba = průměrná absolutní odchylka (°C), odchylka = průměr (předpověď − měření). „Bez opravy“ je směs modelů před opravou podle oblačnosti, „vydaná“ je to, co šlo na stránku a do Telegramu.
+Aktualizováno 2026-12-27 03:16 UTC. Chyba = průměrná absolutní odchylka (°C), odchylka = průměr (předpověď − měření). „Bez opravy“ je směs modelů před opravou podle oblačnosti, „vydaná“ je to, co šlo na stránku a do Telegramu.
 
 ## Černá v Pošumaví – lanový park
 
 | Období | Předstih | Chyba bez opravy | Chyba vydaná | Odchylka bez opravy | Odchylka vydaná | Párů |
 |---|---|---|---|---|---|---|
-| 7 dní | do 24 h | 1,15 | 1,04 | 0,37 | 0,11 | 340 |
-| 7 dní | 24–48 h | 1,27 | 1,22 | 0,03 | −0,20 | 340 |
-| 7 dní | 48–72 h | 1,30 | 1,23 | 0,28 | 0,08 | 340 |
-| 7 dní | 72–120 h | 1,58 | 1,58 | 0,75 | 0,75 | 680 |
-| 30 dní | do 24 h | 1,42 | 1,41 | 0,80 | 0,64 | 2532 |
-| 30 dní | 24–48 h | 1,57 | 1,59 | 0,83 | 0,67 | 2532 |
-| 30 dní | 48–72 h | 1,66 | 1,68 | 0,80 | 0,64 | 2532 |
-| 30 dní | 72–120 h | 1,87 | 1,87 | 0,77 | 0,77 | 5064 |
+| 7 dní | do 24 h | 0,94 | 0,94 | 0,10 | −0,06 | 316 |
+| 7 dní | 24–48 h | 1,07 | 1,12 | −0,27 | −0,41 | 316 |
+| 7 dní | 48–72 h | 1,06 | 1,10 | −0,04 | −0,13 | 316 |
+| 7 dní | 72–120 h | 1,29 | 1,29 | 0,40 | 0,40 | 632 |
+| 30 dní | do 24 h | 1,43 | 1,42 | 0,81 | 0,65 | 2508 |
+| 30 dní | 24–48 h | 1,58 | 1,60 | 0,84 | 0,67 | 2508 |
+| 30 dní | 48–72 h | 1,67 | 1,69 | 0,81 | 0,65 | 2508 |
+| 30 dní | 72–120 h | 1,88 | 1,88 | 0,79 | 0,79 | 5016 |
 
 ## Frymburk – wake
 
 | Období | Předstih | Chyba bez opravy | Chyba vydaná | Odchylka bez opravy | Odchylka vydaná | Párů |
 |---|---|---|---|---|---|---|
-| 7 dní | do 24 h | 1,35 | 1,17 | −0,25 | −0,15 | 672 |
-| 7 dní | 24–48 h | 1,52 | 1,36 | −0,57 | −0,47 | 672 |
-| 7 dní | 48–72 h | 1,50 | 1,36 | −0,47 | −0,38 | 672 |
-| 7 dní | 72–120 h | 1,61 | 1,61 | −0,32 | −0,32 | 1344 |
-| 30 dní | do 24 h | 1,77 | 1,69 | 0,45 | 0,44 | 2880 |
-| 30 dní | 24–48 h | 1,91 | 1,87 | 0,43 | 0,39 | 2880 |
-| 30 dní | 48–72 h | 1,92 | 1,89 | 0,35 | 0,30 | 2880 |
+| 7 dní | do 24 h | 1,23 | 1,11 | −0,53 | −0,37 | 672 |
+| 7 dní | 24–48 h | 1,41 | 1,30 | −0,86 | −0,70 | 672 |
+| 7 dní | 48–72 h | 1,38 | 1,30 | −0,74 | −0,59 | 672 |
+| 7 dní | 72–120 h | 1,47 | 1,47 | −0,60 | −0,60 | 1344 |
+| 30 dní | do 24 h | 1,78 | 1,70 | 0,44 | 0,42 | 2880 |
+| 30 dní | 24–48 h | 1,93 | 1,88 | 0,42 | 0,38 | 2880 |
+| 30 dní | 48–72 h | 1,93 | 1,90 | 0,33 | 0,29 | 2880 |
 | 30 dní | 72–120 h | 2,15 | 2,15 | 0,31 | 0,31 | 5760 |
 
